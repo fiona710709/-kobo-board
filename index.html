@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1264, initial-scale=1">
+<title>日日便箋</title>
+<!--
+  Kobo 待機畫面（偽直式）— 單一網頁版
+  放到 GitHub Pages 之類的網頁空間即可，不需要 Google Apps Script。
+
+  網址參數（測試用）：
+    ?rotate=0          不旋轉，直接看橫式
+    ?date=2026-12-25   假裝今天是某一天
+    ?font=iansui       改用芫荽字體
+    ?poem=3            指定第幾首內建備用詩句（預覽用）
+
+  資料來源：天氣 Open-Meteo；假日 imsyuan/taiwan-holidays（jsDelivr）；
+            農曆、節氣在網頁內計算；每日一句讀取同資料夾的 poems.txt
+            （讀不到時改用網頁內建的 28 首備用詩句）。
+  要改地點、標題、顏色：找下方程式碼開頭的 CONFIG。
+-->
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500&family=Noto+Serif+TC:wght@500&display=swap" rel="stylesheet">
+<style>
+  /* ===== 色彩與字型 ===== */
+  :root { --accent: #7F0019; }
+  html, body { margin: 0; padding: 0; background: #F3F0E9; }
+  body {
+    color: #2F2B27;
+    font-family: 'Noto Sans TC', sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .serif { font-family: 'Noto Serif TC', serif; font-weight: 500; }
+  .light { font-weight: 300; }
+  .muted { color: #5E5850; }
+  .accent { color: var(--accent); }
+
+  /* ===== 偽直式：1264×1680 的直式畫面，裡面放轉了 90 度的 1680×1264 橫式版面 ===== */
+  .screen { position: relative; width: 1264px; height: 1680px; overflow: hidden; background: #F3F0E9; }
+  .rot-none .screen { width: 1680px; height: 1264px; }
+  .board {
+    position: absolute; top: 0; left: 0;
+    width: 1680px; height: 1264px;
+    box-sizing: border-box; padding: 52px 64px;
+    display: -webkit-flex; display: flex;
+    -webkit-flex-direction: column; flex-direction: column;
+    -webkit-transform-origin: 0 0; transform-origin: 0 0;
+  }
+  .rot-ccw .board { -webkit-transform: translate(0, 1680px) rotate(-90deg); transform: translate(0, 1680px) rotate(-90deg); }
+  .rot-cw  .board { -webkit-transform: translate(1264px, 0) rotate(90deg);  transform: translate(1264px, 0) rotate(90deg); }
+
+  /* ===== 共用排版 ===== */
+  .row { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }
+  .col { display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; }
+  .grow1 { -webkit-flex-grow: 1; flex-grow: 1; }
+  .grow2 { -webkit-flex-grow: 2; flex-grow: 2; }
+  .grow3 { -webkit-flex-grow: 3; flex-grow: 3; }
+
+  /* ===== 頁首 ===== */
+  .header { -webkit-justify-content: space-between; justify-content: space-between; border-bottom: 3px solid #2F2B27; padding-bottom: 16px; margin-bottom: 30px; }
+  .mark { width: 22px; height: 22px; background: var(--accent); margin-right: 18px; }
+  .brand { font-size: 44px; letter-spacing: 0.16em; }
+  .meta { font-size: 38px; letter-spacing: 0.06em; }
+  .meta span + span { margin-left: 36px; }
+
+  /* ===== 左右兩欄 ===== */
+  .cols { -webkit-flex-grow: 1; flex-grow: 1; display: -webkit-flex; display: flex; min-height: 0; }
+  .left  { width: 50%; box-sizing: border-box; padding-right: 52px; border-right: 2px solid #B9B2A6; }
+  .right { width: 50%; box-sizing: border-box; padding-left: 52px; }
+
+  /* 日期 */
+  .date-row { -webkit-align-items: flex-end; align-items: flex-end; }
+  .big-day { font-size: 320px; line-height: 0.82; letter-spacing: -0.02em; }
+  .date-side { margin-left: 36px; padding-bottom: 6px; }
+  .ym { font-size: 40px; letter-spacing: 0.08em; margin-bottom: 12px; }
+  .weekday { font-size: 76px; letter-spacing: 0.08em; }
+
+  /* 月曆 */
+  .cal { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: center; }
+  .cal th { font-size: 36px; font-weight: 400; color: #5E5850; padding: 0 0 8px; }
+  .cal th.red { color: var(--accent); }
+  .cal td { padding: 5px 0; }
+  .cal .cell { height: 60px; line-height: 60px; }
+  .cal td.band .cell { background: rgba(94, 88, 80, 0.16); }
+  .cal .num { display: inline-block; width: 66px; height: 60px; line-height: 60px; font-size: 44px; }
+  .cal td.past .num { color: #8F887D; }
+  .cal td.red .num { color: var(--accent); }
+  .cal td.today .num { background: var(--accent); color: #F3F0E9; }
+  .cal.rows6 .cell, .cal.rows6 .num { height: 52px; line-height: 52px; }
+  .cal.rows6 .num { font-size: 40px; }
+
+  .legend { font-size: 32px; white-space: nowrap; }
+  .legend + .legend { margin-top: 10px; }
+  .swatch { width: 44px; height: 24px; background: rgba(94, 88, 80, 0.16); margin-right: 14px; }
+  .legend .range { margin-left: 24px; }
+
+  .lunar { position: relative; padding-top: 24px; }
+  .lunar::before { content: ''; position: absolute; left: 0; right: 0; top: -10px; height: 2px; background: #B9B2A6; }  /* 農曆上方灰線：比原位置上移 10px，文字不動 */
+  .lunar-row { -webkit-justify-content: space-between; justify-content: space-between; -webkit-align-items: baseline; align-items: baseline; margin-bottom: 12px; }
+  .lunar-date { font-size: 48px; letter-spacing: 0.08em; }
+  .term-count { font-size: 40px; }
+  .term-line { font-size: 34px; letter-spacing: 0.04em; }
+
+  /* 天氣 */
+  .now-text { margin-left: 24px; }
+  .now-name { font-size: 80px; letter-spacing: 0.1em; margin-bottom: 8px; }
+  .now-feels { font-size: 36px; }
+  .now-temp { -webkit-align-items: flex-start; align-items: flex-start; }
+  .now-temp .n { font-size: 230px; line-height: 0.85; }
+  .now-temp .deg { font-size: 72px; }
+
+  .stats { border-top: 2px solid #B9B2A6; border-bottom: 2px solid #B9B2A6; -webkit-align-items: stretch; align-items: stretch; }
+  .stat { box-sizing: border-box; padding: 36px 0 30px; }
+  .stat.s1 { width: 39%; }
+  .stat.s2 { width: 30.5%; padding-left: 28px; border-left: 2px solid #D3CDC2; border-right: 2px solid #D3CDC2; }
+  .stat.s3 { width: 30.5%; padding-left: 28px; }
+  .stat .label { font-size: 36px; margin-bottom: 16px; }
+  .stat .value { font-size: 64px; white-space: nowrap; }
+
+  .reminder { font-size: 46px; }
+  .reminder svg { margin-right: 18px; }
+
+  .fc-title { font-size: 36px; padding-bottom: 8px; }
+  .fc-row { padding: 14px 0; border-top: 2px solid #D3CDC2; }
+  .fc-row:last-child { border-bottom: 2px solid #D3CDC2; }
+  .fc-day { width: 210px; font-size: 44px; white-space: nowrap; }
+  .fc-day span { font-size: 32px; }
+  .fc-row svg { margin: 0 16px; }
+  .fc-temp { -webkit-flex-grow: 1; flex-grow: 1; font-size: 52px; white-space: nowrap; }
+  .fc-pop { font-size: 40px; white-space: nowrap; }
+  .na { font-size: 40px; }
+
+  /* 改用芫荽時（?font=iansui 或設定 font: 'iansui'）*/
+  body.font-iansui { font-family: 'Iansui', 'Noto Sans TC', sans-serif; }
+  .font-iansui .serif { font-family: 'Iansui', serif; }
+  .font-iansui .light { font-weight: 400; }
+
+  /* 每日詩句 */
+  .poem { margin-top: 22px; }
+  .poem-rule { width: 48px; height: 2px; background: #B9B2A6; margin-bottom: 14px; }
+  .poem-line { font-size: 36px; line-height: 1.5; letter-spacing: 0.06em; }
+  .poem-src { font-size: 32px; margin-top: 6px; letter-spacing: 0.04em; }
+  .reminder { font-size: 42px; }
+  .poem-flow .poem-line { text-wrap: pretty; }
+  .poem-right { text-align: right; }
+  .poem-right .poem-rule { margin-left: auto; width: 61%; }  /* 左端對齊「高低溫｜降雨機率」的直線 */
+  .poem-center { text-align: center; }
+  .poem-center .poem-rule { margin-left: auto; margin-right: auto; }
+  /* 右欄間距：天氣主體下方留最多呼吸空間，中段三區塊（數據、叮嚀與詩句、三日預報）靠攏 */
+  .gap-a { -webkit-flex-grow: 1; flex-grow: 1; min-height: 0; }
+  .gap-b { height: 55px; -webkit-flex-shrink: 0; flex-shrink: 0; }
+  .gap-c { height: 20px; -webkit-flex-shrink: 0; flex-shrink: 0; }
+  /* 視覺置中微調（依芫荽字形實測）*/
+  .date-row { -webkit-transform: translateY(38px); transform: translateY(38px); }
+  .wx-row { -webkit-transform: translateY(10px); transform: translateY(10px); }
+  .wx-row > svg { -webkit-transform: translateY(11px); transform: translateY(11px); }
+  .wx-row .now-text { -webkit-transform: translateY(6px); transform: translateY(6px); }
+</style>
+</head>
+<body class="rot-ccw">
+<div class="screen"><div class="board" id="board"></div></div>
+<script>
+// ===== 設定 =====
+var CONFIG = {
+  locationName: '新北市板橋區',
+  latitude: 25.0143,
+  longitude: 121.4672,
+  title: '日日便箋',
+  accent: '#7F0019',          // 強調色（今天、週末、降雨機率）
+  poemStyle: 'right',          // 每日詩句排法：'right' 靠右；'center' 置中；'flow' 自然換行
+  font: 'iansui',              // 'noto' 思源黑體＋思源宋體；'iansui' 改用芫荽（Google Fonts 有提供）
+  rotate: 'ccw',              // 'ccw' 逆時針 90 度；'cw' 順時針；'none' 不轉
+  tzOffsetHours: 8            // 台灣時間
+};
+
+// 二十四節氣：名稱、太陽黃經、一句小提醒（可自行改）
+var SOLAR_TERMS = [
+  ['小寒', 285, '宜添衣保暖'], ['大寒', 300, '宜靜養精神'],
+  ['立春', 315, '宜舒展筋骨'], ['雨水', 330, '宜防濕防寒'],
+  ['驚蟄', 345, '宜早起活動'], ['春分', 0,   '宜作息平衡'],
+  ['清明', 15,  '宜踏青散步'], ['穀雨', 30,  '宜防潮祛濕'],
+  ['立夏', 45,  '宜靜心養神'], ['小滿', 60,  '宜清淡飲食'],
+  ['芒種', 75,  '宜多補水分'], ['夏至', 90,  '宜午間小憩'],
+  ['小暑', 105, '宜防暑降溫'], ['大暑', 120, '宜清涼消暑'],
+  ['立秋', 135, '宜潤燥養肺'], ['處暑', 150, '宜早睡早起'],
+  ['白露', 165, '宜添衣防涼'], ['秋分', 180, '宜平和心境'],
+  ['寒露', 195, '宜保暖足部'], ['霜降', 210, '宜溫補身體'],
+  ['立冬', 225, '宜收斂養藏'], ['小雪', 240, '宜溫暖身體'],
+  ['大雪', 255, '宜早睡晚起'], ['冬至', 270, '宜溫潤養藏']
+];
+
+// 農曆每月初一的國曆日期：YYYYMMDD + (L=閏) + 月序(1–12)。2024–2050。
+var LUNAR_MONTH_STARTS = (
+  '2024011112,202402101,202403102,202404093,202405084,202406065,202407066,202408047,202409038,202410039,' +
+  '2024110110,2024120111,2024123112,202501291,202502282,202503293,202504284,202505275,202506256,20250725L6,' +
+  '202508237,202509228,202510219,2025112010,2025122011,2026011912,202602171,202603192,202604173,202605174,' +
+  '202606155,202607146,202608137,202609118,202610109,2026110910,2026120911,2027010812,202702071,202703082,' +
+  '202704073,202705064,202706055,202707046,202708027,202709018,202709309,2027102910,2027112811,2027122812,' +
+  '202801261,202802252,202803263,202804254,202805245,20280623L5,202807226,202808207,202809198,202810189,' +
+  '2028111610,2028121611,2029011512,202902131,202903152,202904143,202905134,202906125,202907116,202908107,' +
+  '202909088,202910089,2029110610,2029120511,2030010412,203002021,203003042,203004033,203005024,203006015,' +
+  '203007016,203007307,203008298,203009279,2030102710,2030112511,2030122512,203101231,203102212,203103233,' +
+  '20310422L3,203105214,203106205,203107196,203108187,203109178,203110169,2031111510,2031121411,2032011312,' +
+  '203202111,203203122,203204103,203205094,203206085,203207076,203208067,203209058,203210049,2032110310,' +
+  '2032120311,2033010112,203301311,203303012,203303313,203304294,203305285,203306276,203307267,203308258,' +
+  '203309239,2033102310,2033112211,20331222L11,2034012012,203402191,203403202,203404193,203405184,203406165,' +
+  '203407166,203408147,203409138,203410129,2034111110,2034121111,2035010912,203502081,203503102,203504083,' +
+  '203505084,203506065,203507056,203508047,203509028,203510019,2035103110,2035113011,2035122912,203601281,' +
+  '203602272,203603283,203604264,203605265,203606246,20360723L6,203608227,203609208,203610199,2036111810,' +
+  '2036121711,2037011612,203702151,203703172,203704163,203705154,203706145,203707136,203708117,203709108,' +
+  '203710099,2037110710,2037120711,2038010512,203802041,203803062,203804053,203805044,203806035,203807026,' +
+  '203808017,203808308,203809299,2038102810,2038112611,2038122612,203901241,203902232,203903253,203904234,' +
+  '203905235,20390622L5,203907216,203908207,203909188,203910189,2039111610,2039121611,2040011412,204002121,' +
+  '204003132,204004113,204005114,204006105,204007096,204008087,204009068,204010069,2040110510,2040120411,' +
+  '2041010312,204102011,204103022,204104013,204104304,204105305,204106286,204107287,204108278,204109259,' +
+  '2041102510,2041112411,2041122312,204201221,204202202,20420322L2,204204203,204205194,204206185,204207176,' +
+  '204208167,204209148,204210149,2042111310,2042121211,2043011112,204302101,204303112,204304103,204305094,' +
+  '204306075,204307076,204308057,204309038,204310039,2043110210,2043120111,2043123112,204401301,204402292,' +
+  '204403293,204404284,204405275,204406256,204407257,20440823L7,204409218,204410219,2044111910,2044121911,' +
+  '2045011812,204502171,204503192,204504173,204505174,204506155,204507146,204508137,204509118,204510109,' +
+  '2045110910,2045120811,2046010712,204602061,204603082,204604063,204605064,204606045,204607046,204608027,' +
+  '204609018,204609309,2046102910,2046112811,2046122712,204701261,204702252,204703263,204704254,204705255,' +
+  '20470623L5,204707236,204708217,204709208,204710199,2047111710,2047121711,2048011512,204802141,204803142,' +
+  '204804133,204805134,204806115,204807116,204808107,204809088,204810089,2048110610,2048120511,2049010412,' +
+  '204902021,204903042,204904023,204905024,204905315,204906306,204907307,204908288,204909279,2049102710,' +
+  '2049112511,2049122512,205001231,205002212,205003233,20500421L3,205005214,205006195,205007196,205008177,' +
+  '205009168,205010169,2050111410,2050121411,2051011312').split(',');
+
+var LUNAR_MONTH_NAMES = ['正月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '冬月', '臘月'];
+var LUNAR_DAY_NAMES = (function () {
+  var a = ['初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十'];
+  var n = ['一', '二', '三', '四', '五', '六', '七', '八', '九'];
+  for (var i = 0; i < 9; i++) a.push('十' + n[i]);
+  a.push('二十');
+  for (var j = 0; j < 9; j++) a.push('廿' + n[j]);
+  a.push('三十');
+  return a;
+})();
+var WEEK_ZH = ['日', '一', '二', '三', '四', '五', '六'];
+var MONTH_ZH = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
+
+// ===== 網頁入口 =====
+// ===== 組合整個畫面要用的資料 =====
+// ===== 天氣（Open-Meteo）=====
+function popOf_(v) { return (v === null || v === undefined) ? '—' : Math.round(v); }
+
+// WMO 天氣代碼 → 中文
+function weatherText_(code) {
+  var map = {
+    0: '晴', 1: '大致晴朗', 2: '多雲時晴', 3: '陰',
+    45: '霧', 48: '霧',
+    51: '毛毛雨', 53: '毛毛雨', 55: '毛毛雨', 56: '凍毛毛雨', 57: '凍毛毛雨',
+    61: '小雨', 63: '中雨', 65: '大雨', 66: '凍雨', 67: '凍雨',
+    71: '小雪', 73: '中雪', 75: '大雪', 77: '霰',
+    80: '陣雨', 81: '陣雨', 82: '豪雨', 85: '陣雪', 86: '陣雪',
+    95: '雷雨', 96: '雷雨', 99: '雷雨'
+  };
+  return map[code] || '—';
+}
+
+// WMO 天氣代碼 → 圖示種類（對應 Index.html 的 SVG）
+function weatherIcon_(code) {
+  if (code === 0 || code === 1) return 'sun';
+  if (code === 2) return 'partly';
+  if (code === 3) return 'cloud';
+  if (code === 45 || code === 48) return 'fog';
+  if (code >= 71 && code <= 77 || code === 85 || code === 86) return 'snow';
+  if (code >= 95) return 'thunder';
+  if (code >= 51) return 'rain';
+  return 'cloud';
+}
+
+// 依天氣給一句提醒（文字可自行改）
+function reminder_(w) {
+  var pop = typeof w.pop === 'number' ? w.pop : 0;
+  if (pop >= 70) return { icon: 'umbrella', text: '出門記得帶傘' };
+  if (pop >= 40) return { icon: 'umbrella', text: '可能下雨，帶把傘' };
+  if (w.min <= 14) return { icon: 'coat', text: '天冷了，多加件外套' };
+  if (w.max >= 33) return { icon: 'sunny', text: '天氣炎熱，多補充水分' };
+  return { icon: 'sunny', text: '天氣不錯，出門走走' };
+}
+
+// ===== 國定假日與連假 =====
+function holidayLegends_(today, runs) {
+  var first = ymdKey_(today.y, today.m, 1);
+  var last = ymdKey_(today.y, today.m, daysInMonth_(today.y, today.m));
+  var todayKey = ymdKey_(today.y, today.m, today.d);
+  return runs.filter(function (r) {
+    return r.end >= todayKey && r.start <= last && r.end >= first;
+  }).slice(0, 2).map(function (r) {
+    var s = parseYmd_(r.start), e = parseYmd_(r.end);
+    return {
+      text: r.name + '連假',
+      range: s.m + '/' + s.d + '（' + WEEK_ZH[weekday_(s)] + '）～ ' + e.m + '/' + e.d + '（' + WEEK_ZH[weekday_(e)] + '）'
+    };
+  });
+}
+
+// ===== 月曆格子 =====
+function buildCalendar_(today, runs) {
+  var holidaySet = {};
+  runs.forEach(function (r) { r.dates.forEach(function (k) { holidaySet[k] = true; }); });
+
+  var first = weekday_({ y: today.y, m: today.m, d: 1 });
+  var total = daysInMonth_(today.y, today.m);
+  var cells = Math.ceil((first + total) / 7) * 7;
+  var weeks = [], row = [];
+  for (var i = 0; i < cells; i++) {
+    var n = i - first + 1;
+    var valid = n >= 1 && n <= total;
+    var col = i % 7;
+    var key = valid ? ymdKey_(today.y, today.m, n) : '';
+    var cls = [];
+    if (valid) {
+      if (n === today.d) cls.push('today');
+      else if (n < today.d) cls.push('past');
+      else if (col === 0 || col === 6 || holidaySet[key]) cls.push('red');
+      if (holidaySet[key]) cls.push('band');
+    }
+    row.push({ n: valid ? n : '', cls: cls.join(' ') });
+    if (row.length === 7) { weeks.push(row); row = []; }
+  }
+  return { weeks: weeks, rows: weeks.length };
+}
+
+// ===== 農曆 =====
+function lunarDate_(t) {
+  var key = ymdKey_(t.y, t.m, t.d);
+  var found = null;
+  for (var i = 0; i < LUNAR_MONTH_STARTS.length; i++) {
+    if (LUNAR_MONTH_STARTS[i].substr(0, 8) <= key) found = LUNAR_MONTH_STARTS[i];
+    else break;
+  }
+  if (!found) return '';
+  var leap = found.charAt(8) === 'L';
+  var month = parseInt(found.substr(leap ? 9 : 8), 10);
+  var start = parseYmd_(found.substr(0, 8));
+  var diff = Math.round((utcDay_(t) - utcDay_(start)) / 86400000);
+  if (diff > 29) return '';
+  return (leap ? '閏' : '') + LUNAR_MONTH_NAMES[month - 1] + LUNAR_DAY_NAMES[diff];
+}
+
+// ===== 節氣（太陽視黃經，Meeus 簡化公式）=====
+function sunLongitude_(ms) {
+  var jd = ms / 86400000 + 2440587.5;
+  var T = (jd - 2451545.0) / 36525;
+  var rad = Math.PI / 180;
+  var L0 = 280.46646 + 36000.76983 * T + 0.0003032 * T * T;
+  var M = (357.52911 + 35999.05029 * T - 0.0001537 * T * T) * rad;
+  var C = (1.914602 - 0.004817 * T - 0.000014 * T * T) * Math.sin(M) +
+          (0.019993 - 0.000101 * T) * Math.sin(2 * M) + 0.000289 * Math.sin(3 * M);
+  var omega = (125.04 - 1934.136 * T) * rad;
+  var lambda = L0 + C - 0.00569 - 0.00478 * Math.sin(omega);
+  return ((lambda % 360) + 360) % 360;
+}
+
+function solarTermsOfYear_(year) {
+  return SOLAR_TERMS.map(function (term, i) {
+    var t = Date.UTC(year, 0, 6) + i * 15.2184 * 86400000;
+    for (var k = 0; k < 6; k++) {
+      var diff = term[1] - sunLongitude_(t);
+      diff = ((diff + 540) % 360) - 180;
+      t += diff / 360 * 365.2422 * 86400000;
+    }
+    var local = new Date(t + CONFIG.tzOffsetHours * 3600000);
+    return { name: term[0], tip: term[2], y: local.getUTCFullYear(), m: local.getUTCMonth() + 1, d: local.getUTCDate() };
+  });
+}
+
+function getNextSolarTerm_(today) {
+  var list = solarTermsOfYear_(today.y).concat(solarTermsOfYear_(today.y + 1));
+  var todayMs = utcDay_(today);
+  for (var i = 0; i < list.length; i++) {
+    var days = Math.round((utcDay_(list[i]) - todayMs) / 86400000);
+    if (days >= 0) { list[i].days = days; return list[i]; }
+  }
+  return null;
+}
+
+// ===== 日期小工具（一律以台灣時間計算）=====
+function taipeiYmd_(date) {
+  var t = new Date(date.getTime() + CONFIG.tzOffsetHours * 3600000);
+  return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate() };
+}
+function taipeiHm_(date) {
+  var t = new Date(date.getTime() + CONFIG.tzOffsetHours * 3600000);
+  return pad_(t.getUTCHours()) + ':' + pad_(t.getUTCMinutes());
+}
+function parseYmd_(s) {
+  s = String(s).replace(/-/g, '');
+  return { y: +s.substr(0, 4), m: +s.substr(4, 2), d: +s.substr(6, 2) };
+}
+function ymdKey_(y, m, d) { return '' + y + pad_(m) + pad_(d); }
+function utcDay_(t) { return Date.UTC(t.y, t.m - 1, t.d); }
+function weekday_(t) { return new Date(utcDay_(t)).getUTCDay(); }
+function daysInMonth_(y, m) { return new Date(Date.UTC(y, m, 0)).getUTCDate(); }
+function pad_(n) { return (n < 10 ? '0' : '') + n; }
+function safe_(fn, fallback) { try { return fn(); } catch (e) { console.warn(e); return fallback; } }
+
+// 在 Apps Script 編輯器裡按「執行」可以先看資料是否正確
+// ===== 線條圖示（給 Index.html 呼叫）=====
+function svgIcon(kind, size, strokeWidth, color) {
+  var cloud = '<path d="M16 38h32a10 10 0 0 0 0-20 14 14 0 0 0-26.5 4A8 8 0 0 0 16 38z"/>';
+  var paths = {
+    sun: '<circle cx="32" cy="32" r="11"/><path d="M32 10v5M32 49v5M10 32h5M49 32h5M16.4 16.4l3.5 3.5M44.1 44.1l3.5 3.5M16.4 47.6l3.5-3.5M44.1 19.9l3.5-3.5"/>',
+    partly: '<circle cx="24" cy="22" r="8"/><path d="M24 7v3M9 22h3M13.4 11.4l2.1 2.1M34.6 11.4l-2.1 2.1"/><path d="M22 50h26a9 9 0 0 0 0-18 12 12 0 0 0-22.6 3.4A7.5 7.5 0 0 0 22 50z"/>',
+    cloud: '<path d="M16 44h32a10 10 0 0 0 0-20 14 14 0 0 0-26.5 4A8 8 0 0 0 16 44z"/>',
+    fog: '<path d="M16 34h32a10 10 0 0 0 0-20 14 14 0 0 0-26.5 4A8 8 0 0 0 16 34z"/><path d="M12 44h40M18 52h28"/>',
+    rain: cloud + '<path d="M24 46l-2 6M32 46l-2 6M40 46l-2 6"/>',
+    thunder: cloud + '<path d="M33 42l-5 8h7l-5 8"/>',
+    snow: cloud + '<path d="M24 48v6M21 51h6M38 48v6M35 51h6"/>',
+    umbrella: '<path d="M8 32a24 24 0 0 1 48 0z"/><path d="M32 8v2M32 32v18a5 5 0 0 1-10 0"/>',
+    coat: '<path d="M24 10l8 8 8-8 12 6-4 14h-6v24H22V30h-6l-4-14z"/>',
+    sunny: '<circle cx="32" cy="32" r="10"/><path d="M32 12v5M32 47v5M12 32h5M47 32h5"/>'
+  };
+  return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 64 64" fill="none" stroke="' +
+    (color || '#2F2B27') + '" stroke-width="' + strokeWidth + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    (paths[kind] || paths.cloud) + '</svg>';
+}
+
+
+// ===== 備用詩句（poems.txt 讀不到時依日期輪替；全部為公有領域作品）=====
+var POEMS = [
+  { lines: ['行到水窮處，', '坐看雲起時。'], src: '王維〈終南別業〉' },
+  { lines: ['世界以痛吻我，', '要我報之以歌。'], src: '泰戈爾《漂鳥集》' },
+  { lines: ['竹杖芒鞋輕勝馬，誰怕？', '一蓑煙雨任平生。'], src: '蘇軾〈定風波〉' },
+  { lines: ['晚來天欲雪，', '能飲一杯無？'], src: '白居易〈問劉十九〉' },
+  { lines: ['蝴蝶不計算月份，只計算片刻，', '卻有足夠的時間。'], src: '泰戈爾《漂鳥集》' },
+  { lines: ['採菊東籬下，', '悠然見南山。'], src: '陶淵明〈飲酒〉' },
+  { lines: ['古池塘，青蛙躍入，', '水的聲音。'], src: '松尾芭蕉' },
+  { lines: ['莫聽穿林打葉聲，', '何妨吟嘯且徐行。'], src: '蘇軾〈定風波〉' },
+  { lines: ['若因錯過太陽而落淚，', '你也將錯過群星。'], src: '泰戈爾《漂鳥集》' },
+  { lines: ['明月松間照，', '清泉石上流。'], src: '王維〈山居秋暝〉' },
+  { lines: ['春有百花秋有月，夏有涼風冬有雪。', '若無閒事掛心頭，便是人間好時節。'], src: '無門慧開', four: true },
+  { lines: ['讓生命在時間的邊緣輕舞，', '如葉尖上的露珠。'], src: '泰戈爾《漂鳥集》' },
+  { lines: ['千山鳥飛絕，萬徑人蹤滅。', '孤舟蓑笠翁，獨釣寒江雪。'], src: '柳宗元〈江雪〉', four: true },
+  { lines: ['好雨知時節，', '當春乃發生。'], src: '杜甫〈春夜喜雨〉' },
+  { lines: ['小草在大地尋找同伴，', '大樹向天空尋找孤獨。'], src: '泰戈爾《漂鳥集》' },
+  { lines: ['寒夜客來茶當酒，', '竹爐湯沸火初紅。'], src: '杜耒〈寒夜〉' },
+  { lines: ['人生到處知何似，', '應似飛鴻踏雪泥。'], src: '蘇軾〈和子由澠池懷舊〉' },
+  { lines: ['休息之於工作，', '如眼瞼之於眼睛。'], src: '泰戈爾《漂鳥集》' },
+  { lines: ['結廬在人境，', '而無車馬喧。'], src: '陶淵明〈飲酒〉' },
+  { lines: ['沾衣欲濕杏花雨，', '吹面不寒楊柳風。'], src: '志南〈絕句〉' },
+  { lines: ['夜的黑暗是一只袋子，', '迸出黎明的金光。'], src: '泰戈爾《漂鳥集》' },
+  { lines: ['人閒桂花落，', '夜靜春山空。'], src: '王維〈鳥鳴澗〉' },
+  { lines: ['天街小雨潤如酥，', '草色遙看近卻無。'], src: '韓愈〈早春呈水部張十八員外〉' },
+  { lines: ['信念是一隻鳥，', '黎明仍暗時，已感到光而歌唱。'], src: '泰戈爾《螢火集》' },
+  { lines: ['海內存知己，', '天涯若比鄰。'], src: '王勃〈送杜少府之任蜀州〉' },
+  { lines: ['夏天的漂鳥，來到我窗前唱歌，', '又飛走了。'], src: '泰戈爾《漂鳥集》' },
+  { lines: ['此心安處', '是吾鄉。'], src: '蘇軾〈定風波〉' },
+  { lines: ['小舟從此逝，', '江海寄餘生。'], src: '蘇軾〈臨江仙〉' }
+];
+
+// 讀取同一個資料夾裡的 poems.txt（格式見該檔開頭說明）
+function loadPoemFile_() {
+  return fetch('poems.txt?v=' + Date.now(), { cache: 'no-store' })
+    .then(function (r) { if (!r.ok) throw new Error('poems.txt ' + r.status); return r.text(); })
+    .then(function (txt) {
+      var map = {};
+      txt.split(/\r?\n/).forEach(function (line) {
+        line = line.trim();
+        if (!line || line.charAt(0) === '#') return;
+        var p = line.split('|');
+        if (p.length < 3) return;
+        var key = p[0].trim();
+        if (!/^\d\d-\d\d$/.test(key)) return;
+        var lines = p[1].split('/').map(function (x) { return x.trim(); }).filter(function (x) { return x; });
+        if (!lines.length) return;
+        map[key] = { lines: lines, src: p.slice(2).join('|').trim() };
+      });
+      return map;
+    })
+    .catch(function (e) { console.warn(e); return {}; });
+}
+
+function poemOf_(t, override, fileMap) {
+  var key = pad_(t.m) + '-' + pad_(t.d);
+  if ((override === undefined || override === '') && fileMap && fileMap[key]) return fileMap[key];
+  if (override !== undefined && override !== '' && !isNaN(+override)) return POEMS[(+override) % POEMS.length];
+  var dayOfYear = Math.round((utcDay_(t) - Date.UTC(t.y, 0, 1)) / 86400000);
+  return POEMS[(t.y * 7 + dayOfYear) % POEMS.length];
+}
+
+// style：'right' 靠右；'center' 置中；'flow' 不刻意換行（四句詩例外）；'left' 靠左
+function poemHtml_(p, style) {
+  var lines = (style === 'flow' && !p.four) ? [p.lines.join('')] : p.lines;
+  return '<div class="poem poem-' + style + '"><div class="poem-rule"></div>' +
+    lines.map(function (l) { return '<div class="poem-line">' + esc_(l) + '</div>'; }).join('') +
+    '<div class="poem-src muted">— ' + esc_(p.src) + '</div></div>';
+}
+
+// ===== 網頁版：抓資料 =====
+function fetchJson_(url, ms) {
+  var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, ms || 10000);
+  return fetch(url, ctrl ? { signal: ctrl.signal, cache: 'no-store' } : { cache: 'no-store' })
+    .then(function (r) { clearTimeout(timer); if (!r.ok) throw new Error(url + ' ' + r.status); return r.json(); });
+}
+
+function loadWeather_() {
+  var url = 'https://api.open-meteo.com/v1/forecast' +
+    '?latitude=' + CONFIG.latitude + '&longitude=' + CONFIG.longitude +
+    '&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code' +
+    '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max' +
+    '&timezone=Asia%2FTaipei&forecast_days=4';
+  return fetchJson_(url).then(function (j) {
+    var c = j.current, dl = j.daily;
+    var w = {
+      temp: Math.round(c.temperature_2m),
+      feels: Math.round(c.apparent_temperature),
+      humidity: Math.round(c.relative_humidity_2m),
+      text: weatherText_(c.weather_code),
+      icon: weatherIcon_(c.weather_code),
+      min: Math.round(dl.temperature_2m_min[0]),
+      max: Math.round(dl.temperature_2m_max[0]),
+      pop: popOf_(dl.precipitation_probability_max[0]),
+      days: []
+    };
+    for (var i = 1; i <= 3; i++) {
+      var ymd = parseYmd_(dl.time[i]);
+      w.days.push({
+        weekday: '週' + WEEK_ZH[weekday_(ymd)],
+        date: ymd.m + '/' + ymd.d,
+        icon: weatherIcon_(dl.weather_code[i]),
+        min: Math.round(dl.temperature_2m_min[i]),
+        max: Math.round(dl.temperature_2m_max[i]),
+        pop: popOf_(dl.precipitation_probability_max[i])
+      });
+    }
+    return w;
+  });
+}
+
+function loadHolidayYear_(year) {
+  return fetchJson_('https://cdn.jsdelivr.net/gh/imsyuan/taiwan-holidays/data/' + year + '.json')
+    .then(function (rows) {
+      return rows.map(function (r) {
+        return { date: String(r.date), off: r.isHoliday === true || r.isHoliday === '2', desc: r.description || '' };
+      });
+    })
+    .catch(function (e) { console.warn(e); return []; });
+}
+
+// 找出「3 天以上、且含國定假日」的連續放假區段
+function holidayRuns_(rows) {
+  rows = rows.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  var runs = [], cur = null;
+  rows.forEach(function (r) {
+    if (r.off) { if (!cur) cur = { days: [] }; cur.days.push(r); }
+    else if (cur) { runs.push(cur); cur = null; }
+  });
+  if (cur) runs.push(cur);
+  return runs.filter(function (run) {
+    return run.days.length >= 3 && run.days.some(function (x) { return x.desc; });
+  }).map(function (run) {
+    var named = run.days.filter(function (x) { return x.desc && !/補假|彈性|調整/.test(x.desc); });
+    var name = (named[0] || run.days.filter(function (x) { return x.desc; })[0]).desc;
+    return {
+      name: name.replace(/[（(].*[)）]/, ''),
+      start: run.days[0].date,
+      end: run.days[run.days.length - 1].date,
+      dates: run.days.map(function (x) { return x.date; })
+    };
+  });
+}
+
+// ===== 網頁版：畫面 =====
+function esc_(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function render_(d) {
+  var h = [];
+  h.push('<div class="row header"><div class="row"><div class="mark"></div><div class="brand">' + esc_(d.title) + '</div></div>' +
+    '<div class="meta"><span>' + esc_(d.locationName) + '</span><span class="muted">更新 ' + d.updated + '</span></div></div>');
+
+  // 左欄
+  var L = [];
+  L.push('<div class="row date-row"><div class="big-day light">' + d.day + '</div>' +
+    '<div class="col date-side"><div class="ym muted">' + d.year + ' ' + d.monthZh + '</div><div class="weekday">' + d.weekdayZh + '</div></div></div>');
+  L.push('<div class="grow3"></div>');
+  var cal = '<table class="cal' + (d.calendar.rows === 6 ? ' rows6' : '') + '"><thead><tr>' +
+    '<th class="red">日</th><th>一</th><th>二</th><th>三</th><th>四</th><th>五</th><th class="red">六</th></tr></thead><tbody>';
+  d.calendar.weeks.forEach(function (week) {
+    cal += '<tr>';
+    week.forEach(function (c) { cal += '<td class="' + c.cls + '"><div class="cell"><span class="num light">' + c.n + '</span></div></td>'; });
+    cal += '</tr>';
+  });
+  L.push(cal + '</tbody></table>');
+  L.push('<div class="grow1"></div>');
+  d.holidayLegends.forEach(function (g) {
+    L.push('<div class="row legend"><div class="swatch"></div><span>' + esc_(g.text) + '</span><span class="range">' + g.range + '</span></div>');
+  });
+  L.push('<div class="grow2"></div>');
+  L.push('<div class="lunar"><div class="row lunar-row"><div class="lunar-date serif">' + d.lunarText + '</div>' +
+    '<div class="term-count accent">' + d.termCountdown + '</div></div><div class="term-line muted">' + d.termLine + '</div></div>');
+
+  // 右欄
+  var R = [];
+  var W = d.weather;
+  if (W) {
+    R.push('<div class="row wx-row">' + svgIcon(W.icon, 128, 2.4) +
+      '<div class="col grow1 now-text"><div class="now-name">' + W.text + '</div><div class="now-feels muted">體感 ' + W.feels + '°</div></div>' +
+      '<div class="row now-temp"><div class="n light">' + W.temp + '</div><div class="deg light">°</div></div></div>');
+    R.push('<div class="gap-a"></div>');
+    R.push('<div class="row stats">' +
+      '<div class="col stat s1"><div class="label muted">高低溫</div><div class="value light">' + W.min + '～' + W.max + '°</div></div>' +
+      '<div class="col stat s2"><div class="label accent">降雨機率</div><div class="value accent">' + W.pop + '%</div></div>' +
+      '<div class="col stat s3"><div class="label muted">濕度</div><div class="value light">' + W.humidity + '%</div></div></div>');
+    R.push('<div class="gap-b"></div>');
+    R.push('<div class="row reminder">' + svgIcon(d.reminder.icon, 56, 3, d.accent) + '<div>' + d.reminder.text + '</div></div>');
+    R.push(poemHtml_(d.poem, d.poemStyle));
+    R.push('<div class="gap-c"></div>');
+    var fc = '<div class="col"><div class="fc-title muted">未來三日</div>';
+    W.days.forEach(function (F) {
+      fc += '<div class="row fc-row"><div class="fc-day">' + F.weekday + ' <span class="muted">' + F.date + '</span></div>' +
+        svgIcon(F.icon, 56, 3) + '<div class="fc-temp light">' + F.min + '～' + F.max + '°</div>' +
+        '<div class="fc-pop muted">雨 ' + F.pop + '%</div></div>';
+    });
+    R.push(fc + '</div>');
+  } else {
+    R.push('<div class="grow1"></div><div class="na muted">天氣資料暫時無法取得，下次更新會再試。</div>' + poemHtml_(d.poem, d.poemStyle) + '<div class="grow1"></div>');
+  }
+
+  h.push('<div class="cols"><div class="col left">' + L.join('') + '</div><div class="col right">' + R.join('') + '</div></div>');
+  return h.join('');
+}
+
+// ===== 網頁版：啟動 =====
+function main_() {
+  var q = {};
+  location.search.replace(/^\?/, '').split('&').forEach(function (kv) {
+    if (!kv) return; var p = kv.split('='); q[decodeURIComponent(p[0])] = decodeURIComponent(p[1] || '');
+  });
+  var now = new Date();
+  var today = q.date ? parseYmd_(q.date) : taipeiYmd_(now);
+  var rotate = q.rotate === '0' ? 'none' : (q.rotate || CONFIG.rotate);
+  var font = q.font || CONFIG.font;
+
+  document.body.className = 'rot-' + rotate + ' font-' + font;
+  document.documentElement.style.setProperty('--accent', CONFIG.accent);
+  if (font === 'iansui') {
+    var link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = 'https://fonts.googleapis.com/css2?family=Iansui&display=swap';
+    document.head.appendChild(link);
+  }
+
+  var years = [today.y];
+  if (today.m === 12) years.push(today.y + 1);
+  if (today.m === 1) years.unshift(today.y - 1);
+
+  Promise.all([
+    loadWeather_().catch(function (e) { console.warn(e); return null; }),
+    Promise.all(years.map(loadHolidayYear_)),
+    loadPoemFile_()
+  ]).then(function (res) {
+    var weather = res[0];
+    var rows = [].concat.apply([], res[1]);
+    var runs = holidayRuns_(rows);
+    var term = getNextSolarTerm_(today);
+    var lunar = lunarDate_(today);
+    var d = {
+      accent: CONFIG.accent,
+      title: CONFIG.title,
+      locationName: CONFIG.locationName,
+      updated: taipeiHm_(now),
+      day: today.d,
+      year: today.y,
+      monthZh: MONTH_ZH[today.m - 1],
+      weekdayZh: '星期' + WEEK_ZH[weekday_(today)],
+      lunarText: lunar ? '農曆 ' + lunar : '',
+      termCountdown: term.days === 0 ? '今日' + term.name : '距' + term.name + ' ' + term.days + ' 天',
+      termLine: term.m + '/' + term.d + ' ' + term.name + '・' + term.tip,
+      calendar: buildCalendar_(today, runs),
+      holidayLegends: holidayLegends_(today, runs),
+      weather: weather,
+      reminder: weather ? reminder_(weather) : null,
+      poem: poemOf_(today, q.poem, res[2]),
+      poemStyle: q.poemstyle || CONFIG.poemStyle || 'flow'
+    };
+    document.getElementById('board').innerHTML = render_(d);
+    var done = function () { document.body.className += ' ready'; };
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(done); else done();
+  });
+}
+
+main_();
+
+</script>
+</body>
+</html>
