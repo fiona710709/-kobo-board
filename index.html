@@ -154,6 +154,8 @@
   .wx-row { -webkit-transform: translateY(10px); transform: translateY(10px); }
   .wx-row > svg { -webkit-transform: translateY(11px); transform: translateY(11px); }
   .wx-row .now-text { -webkit-transform: translateY(6px); transform: translateY(6px); }
+  /* 叮嚀＋詩句區塊固定高度：詩句一行或兩行時，上下其他區塊都不會跟著移動，內容在區塊內置中 */
+  .mid { height: 240px; -webkit-flex-shrink: 0; flex-shrink: 0; display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; -webkit-justify-content: center; justify-content: center; }
 </style>
 </head>
 <body class="rot-ccw">
@@ -168,7 +170,7 @@ var CONFIG = {
   accent: '#7F0019',          // 強調色（今天、週末、降雨機率）
   poemStyle: 'right',          // 每日詩句排法：'right' 靠右；'center' 置中；'flow' 自然換行
   font: 'iansui',              // 'noto' 思源黑體＋思源宋體；'iansui' 改用芫荽（Google Fonts 有提供）
-  rotate: 'cw',              // 'ccw' 逆時針 90 度；'cw' 順時針；'none' 不轉
+  rotate: 'cw',               // 'ccw' 逆時針 90 度；'cw' 順時針；'none' 不轉
   tzOffsetHours: 8            // 台灣時間
 };
 
@@ -607,8 +609,8 @@ function render_(d) {
       '<div class="col stat s2"><div class="label accent">降雨機率</div><div class="value accent">' + W.pop + '%</div></div>' +
       '<div class="col stat s3"><div class="label muted">濕度</div><div class="value light">' + W.humidity + '%</div></div></div>');
     R.push('<div class="gap-b"></div>');
-    R.push('<div class="row reminder">' + svgIcon(d.reminder.icon, 56, 3, d.accent) + '<div>' + d.reminder.text + '</div></div>');
-    R.push(poemHtml_(d.poem, d.poemStyle));
+    R.push('<div class="mid"><div class="row reminder">' + svgIcon(d.reminder.icon, 56, 3, d.accent) + '<div>' + d.reminder.text + '</div></div>' +
+      poemHtml_(d.poem, d.poemStyle) + '</div>');
     R.push('<div class="gap-c"></div>');
     var fc = '<div class="col"><div class="fc-title muted">未來三日</div>';
     W.days.forEach(function (F) {
